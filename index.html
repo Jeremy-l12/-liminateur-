@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>L'Éliminateur : Édition Bombe</title>
+    <style>
+        /* 🎨 Styles CSS et Fixes de Stabilité */
+        body {
+            font-family: Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f4f4f4;
+            padding-top: 20px;
+        }
+
+        h1 {
+            color: #333;
+        }
+
+        #controls {
+            margin-top: 20px;
+            text-align: center;
+            width: 400px;
+        }
+
+        #message {
+            margin-top: 10px;
+            font-weight: bold;
+            min-height: 40px; 
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 5px 0;
+            border: 1px dashed #ccc;
+            margin-bottom: 10px;
+            width: 100%;
+        }
+
+        /* Conteneur pour Records + Jeu */
+        #game-content {
+            display: flex;
+            flex-direction: column; /* Disposition verticale */
+            align-items: center;
+            gap: 20px;
+        }
+        
+        #game-container {
+            display: grid;
+            grid-template-columns: repeat(10, 40px);
+            grid-template-rows: repeat(10, 40px);
+            border: 2px solid #333;
+            box-shadow: 5px 5px 15px rgba(0,0,0,0.3);
+            cursor: pointer;
+            position: relative;
+        }
+
+        .case {
+            width: 40px;
+            height: 40px;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        /* Styles des entités */
+        .round { width: 80%; height: 80%; border-radius: 50%; }
+        .blue { background-color: blue; box-shadow: 0 0 8px rgba(0, 0, 255, 0.9); border: 2px solid white; }
+        .red { background-color: red; box-shadow: 0 0 8px rgba(255, 0, 0, 0.9); border: 2px solid black; }
+        .orange { background-color: #ff8c00; box-shadow: 0 0 10px #ff4500; border: 2px solid yellow; border-radius: 10%; transform: rotate(45deg); }
+        .wall { background-color: #6c757d; border: 2px solid #343a40; box-sizing: border-box; }
+
+        /* Élément de ciblage de la bombe */
+        #bomb-target {
+            position: absolute;
+            width: 80px; 
+            height: 80px; 
+            border-radius: 50%;
+            background-color: rgba(0, 0, 0, 0.4); 
+            pointer-events: none; 
+            display: none;
+            z-index: 10;
+        }
+        
+        /* Affichage des records */
+        #high-scores {
+            width: 400px; /* Aligné avec #controls */
+            padding: 10px;
+            border: 1px solid #ccc;
+            background-color: white;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.1);
+            margin-bottom: 20px; 
+        }
+        #high-scores h2 {
+            margin-top: 0;
+            font-size: 1.1em;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 5px;
+        }
+        #high-scores ol {
+            padding-left: 20px;
+            font-size: 0.9em;
+        }
+        #high-scores li {
+            margin-bottom: 5px;
+        }
+        #high-scores .date {
+            color: #777;
+            font-size: 0.8em;
+            display: block;
+        }
+    </style>
+</head>
+<body>
+    <h1>L'Éliminateur : Édition Bombe 💣</h1>
+    <div id="controls">
+        <p>Score : <span id="score">0</span> | Tour : <span id="turn">0</span></p>
+        <button id="start-button">Démarrer le Jeu</button>
+        <div id="message">Cliquez sur "Démarrer le Jeu" !</div>
+    </div>
+    
+    <div id="game-content">
+        <div id="high-scores">
+            <h2>🏆 Top 5 Records</h2>
+            <ol id="scores-list"></ol>
+        </div>
+        
+        <div id="game-container">
+            <div id="bomb-target"></div>
+            </div>
+    </div>
+
+    <script>
+        // 🧠 Logique JavaScript intégrée
+        const GRID_SIZE = 10;
+        const CELL_SIZE = 40;
+        let gameState = [];
+        let bluePos = { row: -1, col: -1 };
+        let score = 0;
+        let turn = 0;
+        let gameActive = false;
+        let isPlayerTurn = false;
+        let isBombActive = false; 
+        
+        // Paramètres de difficulté
+        const WALL_INTERVAL = 5;
+        const BOMB_INTERVAL = 5;
+        const RED_SPAWN_START_TURN = 10;
+        const ORANGE_SPAWN_START_TURN = 20;
+
+        // Éléments DOM
+        const gameContainer = document.getElementById('game-container');
+        const scoreDisplay = document.getElementById('score');
+        const turnDisplay = document.getElementById('turn');
+        const startButton = document.getElementById('start-button');
+        const messageDisplay = document.getElementById('message');
+        const bombTarget = document.getElementById('bomb-target');
+        const scoresList = document.getElementById('scores-list');
+
+        startButton.addEventListener('click', startGame);
+        
+        // --- Gestion des Records (High Scores) ---
+        function loadHighScores() {
+            const scores = localStorage.getItem('eliminatorScores');
+            return scores ? JSON.parse(scores) : [];
+        }
+
+        // MISE À JOUR : Ajout du paramètre playerName
+        function saveHighScores(newScore, playerName) {
+            let scores = loadHighScores();
+            
+            scores.push({
+                score: newScore,
+                name: playerName, // NOUVEAU : Sauvegarde du nom
+                date: new Date().toLocaleDateString('fr-FR'),
+                time: new Date().toLocaleTimeString('fr-FR')
+            });
+
+            scores.sort((a, b) => b.score - a.score);
+            scores = scores.slice(0, 5);
+            
+            localStorage.setItem('eliminatorScores', JSON.stringify(scores));
+            displayHighScores(scores);
+        }
+
+        function displayHighScores(scores = loadHighScores()) {
+            scoresList.innerHTML = '';
+            if (scores.length === 0) {
+                scoresList.innerHTML = '<li>Aucun record enregistré.</li>';
+                return;
+            }
+            scores.forEach((item, index) => {
+                const li = document.createElement('li');
+                // MISE À JOUR : Affichage du nom
+                li.innerHTML = `<strong>${item.name || 'Anonyme'}</strong> (${item.score} pts) <span class="date">${item.date} à ${item.time}</span>`;
+                scoresList.appendChild(li);
+            });
+        }
+        
+        // --- Fonctions d'Initialisation et Dessin ---
+        function getRandomCoord() { return Math.floor(Math.random() * GRID_SIZE); }
+        function initializeGrid() { gameState = Array(GRID_SIZE).fill(0).map(() => Array(GRID_SIZE).fill(0)); }
+        
+        function placeObject(type) {
+            let row, col;
+            let attempts = 0;
+            const maxAttempts = GRID_SIZE * GRID_SIZE;
+            do {
+                row = getRandomCoord();
+                col = getRandomCoord();
+                attempts++;
+                if (attempts > maxAttempts) { throw new Error("Grille pleine."); }
+            } while (gameState[row][col] !== 0);
+            gameState[row][col] = type;
+            return { row, col };
+        }
+
+        function drawGrid() {
+            gameContainer.innerHTML = '';
+            gameContainer.appendChild(bombTarget); 
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('case');
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    
+                    const entity = gameState[r][c];
+                    if (entity === 1) { cell.innerHTML = '<div class="round blue"></div>'; } 
+                    else if (entity === 2) { cell.innerHTML = '<div class="round red"></div>'; } 
+                    else if (entity === 3) { cell.classList.add('wall'); } 
+                    else if (entity === 4) { cell.innerHTML = '<div class="round orange"></div>'; }
+
+                    if (isPlayerTurn && !isBombActive) { 
+                        cell.addEventListener('click', () => handleMove(r, c));
+                    }
+                    
+                    gameContainer.appendChild(cell);
+                }
+            }
+        }
+
+        function startGame() {
+            initializeGrid();
+            score = 0;
+            turn = 0;
+            gameActive = true;
+            isBombActive = false;
+            updateDisplay();
+            
+            try {
+                bluePos = placeObject(1);
+                placeObject(2);
+                placeObject(2);
+                
+                startButton.disabled = true;
+                drawGrid();
+                startPlayerTurn();
+            } catch (error) {
+                endGame(`Erreur d'initialisation : ${error.message}`);
+            }
+        }
+        
+        // --- Logique Bombe ---
+        function activateBombMode() {
+            isBombActive = true;
+            isPlayerTurn = false; 
+            messageDisplay.style.color = 'black';
+            messageDisplay.textContent = 'MODE BOMBE ACTIVÉ ! Déplacez le rond noir (2x2) puis relâchez pour exploser.';
+            bombTarget.style.display = 'block';
+
+            drawGrid(); 
+
+            gameContainer.addEventListener('mousemove', moveBombTarget);
+            gameContainer.addEventListener('mousedown', initiateBombDrop, {once: true}); 
+            gameContainer.addEventListener('touchmove', moveBombTarget, {passive: false}); 
+            gameContainer.addEventListener('touchstart', initiateBombDrop, {passive: false, once: true}); 
+        }
+
+        function moveBombTarget(e) {
+             if (e.touches) e.preventDefault(); 
+             
+             const rect = gameContainer.getBoundingClientRect();
+             const clientX = e.clientX || (e.touches ? e.touches[0].clientX : undefined);
+             const clientY = e.clientY || (e.touches ? e.touches[0].clientY : undefined);
+
+             if (clientX === undefined || clientY === undefined) return;
+
+             let x = clientX - rect.left;
+             let y = clientY - rect.top;
+             
+             const gridX = Math.round(x / CELL_SIZE) * CELL_SIZE;
+             const gridY = Math.round(y / CELL_SIZE) * CELL_SIZE;
+             
+             const targetX = gridX - CELL_SIZE; 
+             const targetY = gridY - CELL_SIZE;
+             
+             const maxCoord = (GRID_SIZE - 1) * CELL_SIZE;
+
+             bombTarget.style.left = `${Math.min(Math.max(0, targetX), maxCoord)}px`;
+             bombTarget.style.top = `${Math.min(Math.max(0, targetY), maxCoord)}px`;
+        }
+
+        function initiateBombDrop(e) {
+            e.preventDefault();
+            
+            document.addEventListener('mouseup', handleBombDrop, {once: true});
+            document.addEventListener('touchend', handleBombDrop, {once: true});
+        }
+
+        function handleBombDrop(e) {
+            if (!isBombActive) return;
+            
+            // Retirer TOUS les écouteurs de la bombe
+            gameContainer.removeEventListener('mousemove', moveBombTarget);
+            gameContainer.removeEventListener('mousedown', initiateBombDrop);
+            gameContainer.removeEventListener('touchmove', moveBombTarget);
+            gameContainer.removeEventListener('touchstart', initiateBombDrop);
+            document.removeEventListener('mouseup', handleBombDrop);
+            document.removeEventListener('touchend', handleBombDrop);
+
+            bombTarget.style.display = 'none';
+            isBombActive = false; 
+
+            // Coordonnées de l'explosion
+            const bombX = parseInt(bombTarget.style.left) || 0;
+            const bombY = parseInt(bombTarget.style.top) || 0;
+            
+            // Conversion en coordonnées de grille
+            const startCol = Math.round(bombX / CELL_SIZE);
+            const startRow = Math.round(bombY / CELL_SIZE);
+            
+            let enemiesEliminated = 0;
+            let wallsDestroyed = 0;
+
+            // Explosion sur la zone 2x2
+            for (let r = startRow; r < startRow + 2; r++) {
+                for (let c = startCol; c < startCol + 2; c++) {
+                    if (r >= 0 && r < GRID_SIZE && c >= 0 && c < GRID_SIZE) {
+                        const entity = gameState[r][c];
+                        if (entity === 2 || entity === 4) { 
+                            gameState[r][c] = 0;
+                            enemiesEliminated++;
+                        } else if (entity === 3) { 
+                            gameState[r][c] = 0;
+                            wallsDestroyed++;
+                        }
+                    }
+                }
+            }
+            
+            score += enemiesEliminated;
+            
+            let bombMessage = `💣 BOUM ! ${enemiesEliminated} ennemis détruits.`;
+            if (wallsDestroyed > 0) {
+                bombMessage += ` ${wallsDestroyed} mur(s) brisé(s).`;
+            }
+            messageDisplay.textContent = bombMessage;
+            messageDisplay.style.color = 'darkorchid';
+
+            drawGrid();
+            // Retour au tour du joueur après un léger délai pour la clarté
+            setTimeout(() => {
+                isPlayerTurn = true; 
+                startPlayerTurnPostBomb(); 
+            }, 500);
+        }
+        
+        // --- Le Tour du Joueur (1) ---
+        function startPlayerTurn() {
+            if (!gameActive) return;
+            turn++;
+            updateDisplay();
+            
+            // 1. Placement du mur
+            if (turn > 1 && (turn - 1) % WALL_INTERVAL === 0) {
+                 try {
+                     placeObject(3); 
+                     messageDisplay.textContent = `Mur Gris ajouté !`;
+                 } catch (e) { /* Grille pleine */ }
+            }
+            
+            // 2. Activation du mode bombe
+            if (turn > 1 && (turn - 1) % BOMB_INTERVAL === 0) {
+                setTimeout(activateBombMode, 500);
+                return; 
+            }
+            
+            // 3. Mode de déplacement normal
+            startPlayerTurnPostBomb();
+        }
+        
+        function startPlayerTurnPostBomb() {
+            isPlayerTurn = true; 
+            messageDisplay.style.color = 'blue';
+            messageDisplay.textContent = 'Tour du Joueur : Déplacez le rond bleu.';
+            drawGrid(); 
+        }
+
+        function handleMove(targetRow, targetCol) {
+            if (!isPlayerTurn || isBombActive) return; 
+
+            const currentRow = bluePos.row;
+            const currentCol = bluePos.col;
+            let dx = 0, dy = 0;
+
+            const isHorizontal = currentRow === targetRow && currentCol !== targetCol;
+            const isVertical = currentCol === targetCol && currentRow !== targetRow;
+
+            if (!isHorizontal && !isVertical || (currentRow === targetRow && currentCol === targetCol)) {
+                messageDisplay.textContent = 'Déplacement invalide ou nul.';
+                return;
+            }
+
+            if (isHorizontal) { dx = (targetCol > currentCol) ? 1 : -1; } 
+            else { dy = (targetRow > currentRow) ? 1 : -1; }
+
+            let newCol = currentCol;
+            let newRow = currentRow;
+            let eliminatedCount = 0;
+            let stopped = false;
+            
+            while (!stopped) {
+                newCol += dx;
+                newRow += dy;
+
+                if (newRow < 0 || newRow >= GRID_SIZE || newCol < 0 || newCol >= GRID_SIZE) {
+                    stopped = true;
+                    newRow -= dy; newCol -= dx;
+                    break;
+                }
+                
+                if (gameState[newRow][newCol] === 3) { 
+                    stopped = true;
+                    newRow -= dy; newCol -= dx; 
+                    messageDisplay.textContent = `Arrêté par un mur gris !`;
+                    break;
+                }
+                
+                if (gameState[newRow][newCol] === 2 || gameState[newRow][newCol] === 4) { 
+                    eliminatedCount++;
+                    gameState[newRow][newCol] = 0;
+                }
+                
+                if (newCol === targetCol && newRow === targetRow) {
+                     stopped = true;
+                }
+                
+                if (stopped) break;
+            }
+
+            if (newRow === currentRow && newCol === currentCol) {
+                messageDisplay.textContent = 'Déplacement bloqué ou nul.';
+                return;
+            }
+
+            gameState[currentRow][currentCol] = 0;
+            gameState[newRow][newCol] = 1;
+            bluePos = { row: newRow, col: newCol };
+
+            score += eliminatedCount;
+            if (eliminatedCount > 0) {
+                 messageDisplay.textContent = `🔵 a éliminé ${eliminatedCount} rond(s) !`;
+                 messageDisplay.style.color = 'green';
+            }
+
+            isPlayerTurn = false;
+            drawGrid();
+            setTimeout(startEnemyTurn, 1000);
+        }
+
+        // --- Le Tour du Jeu (2) et (3) ---
+        function startEnemyTurn() {
+            if (!gameActive) return;
+            updateDisplay();
+            messageDisplay.textContent = 'Tour des Ennemis : Ils se rapprochent...';
+            messageDisplay.style.color = 'red';
+
+            const enemyPositions = [];
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (gameState[r][c] === 2 || gameState[r][c] === 4) {
+                        enemyPositions.push({ row: r, col: c, type: gameState[r][c] });
+                    }
+                }
+            }
+
+            let newGameState = Array(GRID_SIZE).fill(0).map(() => Array(GRID_SIZE).fill(0));
+            newGameState[bluePos.row][bluePos.col] = 1; 
+            
+            for (let r = 0; r < GRID_SIZE; r++) {
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    if (gameState[r][c] === 3) { newGameState[r][c] = 3; } 
+                }
+            }
+
+            let gameOver = false;
+
+            enemyPositions.forEach(enemy => {
+                const r = enemy.row;
+                const c = enemy.col;
+                const speed = enemy.type === 4 ? 2 : 1; 
+
+                let nextR = r;
+                let nextC = c;
+                let moved = false;
+                
+                for (let step = 0; step < speed; step++) {
+                    const diffR = bluePos.row - nextR;
+                    const diffC = bluePos.col - nextC;
+                    
+                    let tempR = nextR;
+                    let tempC = nextC;
+                    
+                    if (diffR !== 0 || diffC !== 0) {
+                        if (Math.abs(diffR) >= Math.abs(diffC)) {
+                            tempR += Math.sign(diffR);
+                        } else { 
+                            tempC += Math.sign(diffC);
+                        }
+                    } else {
+                        gameOver = true;
+                        return;
+                    }
+                    
+                    if (tempR < 0 || tempR >= GRID_SIZE || tempC < 0 || tempC >= GRID_SIZE || gameState[tempR][tempC] === 3) {
+                        break; 
+                    }
+                    
+                    nextR = tempR;
+                    nextC = tempC;
+                    moved = true;
+
+                    if (nextR === bluePos.row && nextC === bluePos.col) {
+                        gameOver = true;
+                        return;
+                    }
+                }
+
+                if (gameOver) return;
+
+                if (moved) {
+                    if (newGameState[nextR][nextC] === 0) {
+                        newGameState[nextR][nextC] = enemy.type;
+                    } else {
+                        if (newGameState[r][c] === 0) {
+                             newGameState[r][c] = enemy.type;
+                        } 
+                    }
+                } else {
+                    if (newGameState[r][c] === 0) {
+                        newGameState[r][c] = enemy.type;
+                    }
+                }
+            });
+
+            if (gameOver) {
+                endGame('Un rond ennemi vous a attrapé !');
+                return;
+            }
+
+            gameState = newGameState;
+            drawGrid();
+
+            setTimeout(spawnNewEnemies, 1000);
+        }
+
+        function spawnNewEnemies() {
+            if (!gameActive) return;
+            messageDisplay.textContent += ' | Apparition de nouveaux ennemis...';
+            messageDisplay.style.color = 'orange';
+
+            let redSpawnCount = turn >= RED_SPAWN_START_TURN ? 3 : 2;
+            let orangeSpawnCount = turn >= ORANGE_SPAWN_START_TURN ? 3 : 0;
+            let spawnedCount = 0;
+
+            for (let i = 0; i < redSpawnCount; i++) {
+                try { placeObject(2); spawnedCount++; } catch (e) { /* Grille pleine */ }
+            }
+            
+            for (let i = 0; i < orangeSpawnCount; i++) {
+                try { placeObject(4); spawnedCount++; } catch (e) { /* Grille pleine */ }
+            }
+
+            if (spawnedCount === 0) {
+                 endGame('Grille pleine ! Plus d\'espace pour les ennemis.');
+                 return;
+            }
+
+            drawGrid();
+            setTimeout(startPlayerTurn, 1000);
+        }
+
+        // --- Fonctions Utilitaires ---
+        function updateDisplay() {
+            scoreDisplay.textContent = score;
+            turnDisplay.textContent = turn;
+        }
+
+        function endGame(reason) {
+            gameActive = false;
+            isPlayerTurn = false;
+            startButton.disabled = false;
+            startButton.textContent = 'Rejouer';
+            messageDisplay.style.color = 'darkred';
+            messageDisplay.textContent = `🔴 GAME OVER! ${reason} Score final : ${score} points en ${turn} tours.`;
+            
+            // NOUVEAU : Demande du nom et sauvegarde
+            let playerName = prompt("Félicitations ! Entrez votre nom pour enregistrer votre score :") || "Anonyme";
+            saveHighScores(score, playerName);
+            
+            gameContainer.querySelectorAll('.case').forEach(cell => {
+                cell.replaceWith(cell.cloneNode(true)); 
+            });
+            isBombActive = false;
+            bombTarget.style.display = 'none';
+        }
+        
+        // Initialisation au chargement
+        displayHighScores();
+        initializeGrid();
+        drawGrid();
+        
+    </script>
+</body>
+</html>
